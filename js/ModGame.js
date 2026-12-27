@@ -17,10 +17,18 @@ var ASSET_ROOT = "assets/sonimodbuild36/";
 var SCALE = canvas.width / 1280;
 var STRUM_Y = 486;
 var SCROLL_SPEED = 0.38;
+var HIT_WINDOW = 180;
+var SAME_KEY_NOTE_WINDOW = 80;
 var LANE_CENTERS = [384, 448, 512, 576];
 var DIRECTIONS = ["left", "down", "up", "right"];
-var ARROW_COLORS = ["#c83dff", "#20d86a", "#ed334e", "#27d9ed"];
+var NOTE_COLORS = ["purple", "blue", "green", "red"];
+var NOTE_PALETTE = [[194, 75, 153], [0, 255, 255], [18, 250, 5], [249, 57, 63]];
 var PLAYER_KEYS = ["d", "f", "j", "k"];
+var noteSkinImage;
+var noteSkinFrames = {};
+var tintedNoteFrames = {};
+var pressedLanes = [false, false, false, false];
+var laneConfirmUntil = [0, 0, 0, 0];
 var stage;
 var stages = {};
 var chart;
@@ -54,12 +62,15 @@ var beatMessageShown = false;
 var beatMessageUntil = 0;
 var beatMessageText = "Message: cojo";
 var playbackRequest = 0;
+var lastJudgement = "";
+var lastJudgementUntil = 0;
 
 function setOverlayVisible(visible) {
     overlay.style.display = visible ? "block" : "none";
 }
 
 function showError(error) {
+    pauseTracks();
     state = "error";
     message.innerHTML = "No se pudo iniciar el mod: " + error;
     startButton.disabled = true;
@@ -227,9 +238,119 @@ function loadCharacter(definitionPath, spritePath, callback) {
     });
 }
 
+function loadNoteSkin(callback) {
+    var image;
+    var xmlText;
+    var loaded = 0;
+    var failed = false;
+    function resourceLoaded(error) {
+        if (error) {
+            if (!failed) {
+                failed = true;
+                callback(error);
+            }
+            return;
+        }
+        loaded++;
+        if (loaded !== 2) return;
+
+        var xml = new DOMParser().parseFromString(xmlText, "application/xml");
+        var elements = xml.getElementsByTagName("SubTexture");
+        var index;
+        var attributeIndex;
+        for (index = 0; index < elements.length; index++) {
+            var element = elements[index];
+            var frame = {};
+            for (attributeIndex = 0; attributeIndex < element.attributes.length; attributeIndex++) {
+                var attribute = element.attributes[attributeIndex];
+                frame[attribute.name] = attribute.name === "name" ?
+                    attribute.value : Number(attribute.value);
+            }
+            noteSkinFrames[frame.name] = frame;
+        }
+        var requiredFrames = [
+            "arrowLEFT0000", "arrowDOWN0000", "arrowUP0000", "arrowRIGHT0000",
+            "purple0000", "blue0000", "green0000", "red0000",
+            "purple hold piece0000", "blue hold piece0000",
+            "green hold piece0000", "red hold piece0000",
+            "left press0000", "down press0000", "up press0000", "right press0000",
+            "left confirm0000", "down confirm0000", "up confirm0000", "right confirm0000"
+        ];
+        for (index = 0; index < requiredFrames.length; index++) {
+            if (!noteSkinFrames[requiredFrames[index]]) {
+                callback(new Error("Falta el sprite " + requiredFrames[index] + " en NOTE_assets.xml"));
+                return;
+            }
+        }
+        noteSkinImage = image;
+        for (index = 0; index < DIRECTIONS.length; index++) {
+            var color = NOTE_PALETTE[index];
+            var frameNames = [
+                NOTE_COLORS[index] + "0000",
+                NOTE_COLORS[index] + " hold piece0000",
+                DIRECTIONS[index] + " press0000",
+                DIRECTIONS[index] + " confirm0000"
+            ];
+            var frameIndex;
+            for (frameIndex = 0; frameIndex < frameNames.length; frameIndex++) {
+                var frameName = frameNames[frameIndex];
+                var sourceFrame = noteSkinFrames[frameName];
+                var frameWidth = Number(sourceFrame.frameWidth || sourceFrame.width);
+                var frameHeight = Number(sourceFrame.frameHeight || sourceFrame.height);
+                var tintedCanvas = document.createElement("canvas");
+                var tintedContext;
+                var pixels;
+                var pixelIndex;
+                tintedCanvas.width = frameWidth;
+                tintedCanvas.height = frameHeight;
+                tintedContext = tintedCanvas.getContext("2d");
+                tintedContext.drawImage(
+                    noteSkinImage,
+                    sourceFrame.x, sourceFrame.y, sourceFrame.width, sourceFrame.height,
+                    -Number(sourceFrame.frameX || 0), -Number(sourceFrame.frameY || 0),
+                    sourceFrame.width, sourceFrame.height
+                );
+                pixels = tintedContext.getImageData(0, 0, frameWidth, frameHeight);
+                for (pixelIndex = 0; pixelIndex < pixels.data.length; pixelIndex += 4) {
+                    var brightness = Math.max(
+                        pixels.data[pixelIndex],
+                        pixels.data[pixelIndex + 1],
+                        pixels.data[pixelIndex + 2]
+                    ) / 255;
+                    pixels.data[pixelIndex] = color[0] * brightness;
+                    pixels.data[pixelIndex + 1] = color[1] * brightness;
+                    pixels.data[pixelIndex + 2] = color[2] * brightness;
+                }
+                tintedContext.putImageData(pixels, 0, 0);
+                tintedNoteFrames[frameName] = tintedCanvas;
+            }
+        }
+        callback(null);
+    }
+
+    loadImage("../third_party/PsychEngine/NOTE_assets.png", function (error, loadedImage) {
+        image = loadedImage;
+        resourceLoaded(error);
+    });
+    var request = new XMLHttpRequest();
+    request.open("GET", "assets/third_party/PsychEngine/NOTE_assets.xml", true);
+    request.onreadystatechange = function () {
+        if (request.readyState !== 4) return;
+        if ((request.status >= 200 && request.status < 300) || (request.status === 0 && request.responseText)) {
+            xmlText = request.responseText;
+            resourceLoaded(null);
+        } else {
+            resourceLoaded(new Error("No se pudo cargar NOTE_assets.xml"));
+        }
+    };
+    request.onerror = function () { resourceLoaded(new Error("No se pudo cargar NOTE_assets.xml")); };
+    request.send();
+}
+
 function prepareNotes() {
     var sectionIndex;
     var noteIndex;
+    var noteKeys = {};
     notes = [];
     for (sectionIndex = 0; sectionIndex < chart.notes.length; sectionIndex++) {
         var section = chart.notes[sectionIndex];
@@ -237,15 +358,24 @@ function prepareNotes() {
             var item = section.sectionNotes[noteIndex];
             var rawLane = Number(item[1]);
             var playerSide = section.mustHitSection !== (rawLane > 3);
-            notes.push({
-                time: Number(item[0]) + Number(chart.offset || 0),
-                lane: rawLane % 4,
-                side: playerSide ? "player" : "opponent",
+            var noteTime = Number(item[0]) + Number(chart.offset || 0);
+            var noteLane = rawLane % 4;
+            var noteSide = playerSide ? "player" : "opponent";
+            var key = noteTime + ":" + noteLane + ":" + noteSide;
+            if (noteKeys[key]) {
+                noteKeys[key].sustain = Math.max(noteKeys[key].sustain, Number(item[2]) || 0);
+                continue;
+            }
+            noteKeys[key] = {
+                time: noteTime,
+                lane: noteLane,
+                side: noteSide,
                 sustain: Math.max(0, Number(item[2]) || 0),
                 hit: false,
                 resolved: false,
                 holding: false
-            });
+            };
+            notes.push(noteKeys[key]);
         }
     }
     notes.sort(function (a, b) { return a.time - b.time; });
@@ -318,34 +448,41 @@ function drawCharacter(actor, side, now) {
     ctx.restore();
 }
 
-function drawArrow(direction, x, y, size, color, alpha) {
-    var rotations = [3, 2, 0, 1];
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(rotations[direction] * Math.PI / 2);
-    ctx.globalAlpha = alpha === undefined ? 1 : alpha;
-    ctx.beginPath();
-    ctx.moveTo(0, -size);
-    ctx.lineTo(size * 0.82, -size * 0.12);
-    ctx.lineTo(size * 0.38, -size * 0.12);
-    ctx.lineTo(size * 0.38, size);
-    ctx.lineTo(-size * 0.38, size);
-    ctx.lineTo(-size * 0.38, -size * 0.12);
-    ctx.lineTo(-size * 0.82, -size * 0.12);
-    ctx.closePath();
-    ctx.fillStyle = color;
-    ctx.strokeStyle = "#101018";
-    ctx.lineWidth = 3;
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
+function drawNoteTexture(name, x, y, width, height) {
+    var frame = noteSkinFrames[name];
+    if (!frame || !noteSkinImage) return;
+    if (tintedNoteFrames[name]) {
+        ctx.drawImage(
+            tintedNoteFrames[name],
+            x - width / 2, y - height / 2, width, height
+        );
+        return;
+    }
+    var scaleX = width / Number(frame.frameWidth || frame.width);
+    var scaleY = height / Number(frame.frameHeight || frame.height);
+    var frameWidth = Number(frame.frameWidth || frame.width);
+    var frameHeight = Number(frame.frameHeight || frame.height);
+    ctx.drawImage(
+        noteSkinImage,
+        frame.x, frame.y, frame.width, frame.height,
+        x - frameWidth * scaleX / 2 - Number(frame.frameX || 0) * scaleX,
+        y - frameHeight * scaleY / 2 - Number(frame.frameY || 0) * scaleY,
+        frame.width * scaleX, frame.height * scaleY
+    );
 }
 
 function drawNotes(now) {
     var lane;
     var noteIndex;
     for (lane = 0; lane < 4; lane++) {
-        drawArrow(lane, LANE_CENTERS[lane], STRUM_Y, 17, ARROW_COLORS[lane], 0.7);
+        var direction = DIRECTIONS[lane];
+        var receptorFrame = "arrow" + direction.toUpperCase() + "0000";
+        if (now < laneConfirmUntil[lane]) {
+            receptorFrame = direction + " confirm0000";
+        } else if (pressedLanes[lane]) {
+            receptorFrame = direction + " press0000";
+        }
+        drawNoteTexture(receptorFrame, LANE_CENTERS[lane], STRUM_Y, 48, 48);
     }
     for (noteIndex = 0; noteIndex < notes.length; noteIndex++) {
         var note = notes[noteIndex];
@@ -356,16 +493,23 @@ function drawNotes(now) {
         if (note.sustain > 0) {
             var endY = STRUM_Y - (note.time + note.sustain - now) * SCROLL_SPEED;
             ctx.save();
-            ctx.globalAlpha = 0.65;
-            ctx.fillStyle = ARROW_COLORS[note.lane];
-            ctx.fillRect(x - 6, Math.min(y, endY), 12, Math.abs(endY - y));
+            ctx.globalAlpha = 0.8;
+            drawNoteTexture(
+                NOTE_COLORS[note.lane] + " hold piece0000",
+                x,
+                (y + endY) / 2,
+                14,
+                Math.max(8, Math.abs(endY - y))
+            );
             ctx.restore();
         }
-        if (!note.hit) drawArrow(note.lane, x, y, 17, ARROW_COLORS[note.lane]);
+        if (!note.hit) {
+            drawNoteTexture(NOTE_COLORS[note.lane] + "0000", x, y, 42, 42);
+        }
     }
 }
 
-function drawHud() {
+function drawHud(now) {
     ctx.save();
     ctx.globalAlpha = hudAlpha;
     ctx.fillStyle = "#fff";
@@ -375,6 +519,10 @@ function drawHud() {
     ctx.font = "14px Arial";
     ctx.textAlign = "center";
     ctx.fillText("D   F   J   K · Turnos de ambos personajes", canvas.width / 2, STRUM_Y - 42);
+    if (now < lastJudgementUntil) {
+        ctx.font = "bold 18px Arial";
+        ctx.fillText(lastJudgement, canvas.width / 2, 74);
+    }
     if (state === "paused") {
         ctx.fillStyle = "rgba(0,0,0,0.65)";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -510,11 +658,11 @@ function update(now) {
     for (index = 0; index < notes.length; index++) {
         var note = notes[index];
         if (note.resolved) continue;
-        if (!note.hit && now > note.time + 180) {
+        if (!note.hit && now > note.time + HIT_WINDOW) {
             note.resolved = true;
             combo = 0;
             misses++;
-        } else if (note.side === "player" && note.holding && now >= note.time + note.sustain) {
+        } else if (note.holding && now >= note.time + note.sustain) {
             note.resolved = true;
             note.holding = false;
         }
@@ -537,7 +685,7 @@ function render(now) {
     ctx.restore();
     if (state === "playing" || state === "paused") {
         drawNotes(now);
-        drawHud();
+        drawHud(now);
     }
     if (now < glitchUntil) {
         ctx.save();
@@ -585,13 +733,73 @@ function gameLoop() {
 
 function onLoaded() {
     prepareNotes();
-    instrumental.src = ASSET_ROOT + "songs/song342/Inst.ogg";
-    vocals.src = ASSET_ROOT + "songs/song342/Voices.ogg";
-    state = "ready";
-    message.innerHTML = "Juega los turnos de ambos personajes con D, F, J y K. Las notas de cada lado animan al personaje correspondiente y el escenario cambia durante la canción.";
-    startButton.disabled = false;
-    startButton.textContent = "Iniciar";
-    render(0);
+    state = "loadingAudio";
+    message.innerHTML = "Cargando la música...";
+    startButton.disabled = true;
+    loadAudioTracks(function (error) {
+        if (error) {
+            showError(error.message);
+            return;
+        }
+        state = "ready";
+        message.innerHTML = "Juega los turnos de ambos personajes con D, F, J y K. Pulsa cada tecla cuando la flecha texturizada llegue al receptor.";
+        startButton.disabled = false;
+        startButton.textContent = "Iniciar";
+        render(0);
+    });
+}
+
+function loadAudioTracks(callback) {
+    var tracks = [
+        { audio: instrumental, path: "songs/song342/Inst.ogg" },
+        { audio: vocals, path: "songs/song342/Voices.ogg" }
+    ];
+    var readyCount = 0;
+    var complete = false;
+    var index;
+
+    if (!instrumental || !instrumental.play || !vocals || !vocals.play) {
+        callback(new Error("este navegador no admite reproducción de audio HTML5."));
+        return;
+    }
+
+    function trackReady() {
+        if (complete) return;
+        readyCount++;
+        if (readyCount === tracks.length) {
+            complete = true;
+            callback(null);
+        }
+    }
+
+    function trackFailed(audio, unsupported) {
+        if (complete) return;
+        complete = true;
+        if (unsupported || (audio.error && audio.error.code === 4)) {
+            callback(new Error("el navegador no admite el audio Ogg/Vorbis del mod."));
+        } else {
+            callback(new Error("no se pudo cargar la música. Comprueba que los archivos Ogg estén disponibles."));
+        }
+    }
+
+    for (index = 0; index < tracks.length; index++) {
+        (function (track) {
+            var canPlayOgg;
+            if (track.audio.canPlayType) {
+                canPlayOgg = track.audio.canPlayType('audio/ogg; codecs="vorbis"');
+                if (!canPlayOgg || canPlayOgg === "no") {
+                    trackFailed(track.audio, true);
+                    return;
+                }
+            }
+            track.audio.oncanplay = trackReady;
+            track.audio.onerror = function () { trackFailed(track.audio); };
+            track.audio.src = ASSET_ROOT + track.path;
+            if (track.audio.load) track.audio.load();
+            if (track.audio.readyState >= 3) trackReady();
+        }(tracks[index]));
+        if (complete) return;
+    }
 }
 
 function loadStageImages(stageData, path, names, index, callback) {
@@ -725,14 +933,20 @@ function loadGame() {
                                                 player: player,
                                                 gf: gf
                                             };
-                                            loadScreamer(function (screamerError) {
-                                                if (screamerError) {
-                                                    showError(screamerError.message);
+                                            loadNoteSkin(function (noteSkinError) {
+                                                if (noteSkinError) {
+                                                    showError(noteSkinError.message);
                                                     return;
                                                 }
-                                                stage = stages.carlos;
-                                                screamerAudio.src = ASSET_ROOT + "sounds/scrimer.ogg";
-                                                onLoaded();
+                                                loadScreamer(function (screamerError) {
+                                                    if (screamerError) {
+                                                        showError(screamerError.message);
+                                                        return;
+                                                    }
+                                                    stage = stages.carlos;
+                                                    screamerAudio.src = ASSET_ROOT + "sounds/scrimer.ogg";
+                                                    onLoaded();
+                                                });
                                             });
                                         });
                                     });
@@ -757,9 +971,15 @@ function startGame() {
         notes[index].resolved = false;
         notes[index].holding = false;
     }
+    for (index = 0; index < 4; index++) {
+        pressedLanes[index] = false;
+        laneConfirmUntil[index] = 0;
+    }
     score = 0;
     combo = 0;
     misses = 0;
+    lastJudgement = "";
+    lastJudgementUntil = 0;
     eventIndex = 0;
     cameraZoomUntil = 0;
     shakeUntil = 0;
@@ -839,8 +1059,8 @@ function playTracks() {
 
 function pauseTracks() {
     playbackRequest++;
-    instrumental.pause();
-    vocals.pause();
+    if (instrumental && instrumental.pause) instrumental.pause();
+    if (vocals && vocals.pause) vocals.pause();
 }
 
 function pressLane(lane) {
@@ -851,24 +1071,43 @@ function pressLane(lane) {
     var index;
     for (sideIndex = 0; sideIndex < sides.length; sideIndex++) {
         var closest = null;
-        var closestDistance = 181;
+        var closestDistance = HIT_WINDOW + 1;
         for (index = 0; index < notes.length; index++) {
             var candidate = notes[index];
             var distance = Math.abs(candidate.time - now);
             if (candidate.side === sides[sideIndex] && candidate.lane === lane &&
-                !candidate.hit && !candidate.resolved && distance <= 180 && distance < closestDistance) {
+                !candidate.hit && !candidate.resolved && distance <= HIT_WINDOW && distance < closestDistance) {
                 closest = candidate;
                 closestDistance = distance;
             }
         }
         if (closest) {
-            var note = closest;
-            note.hit = true;
-            activateAnimation(note.side === "opponent" ? characters.opponent : characters.player, lane, now);
-            score += 300;
-            combo++;
-            if (note.sustain > 0) note.holding = true;
-            else note.resolved = true;
+            for (index = 0; index < notes.length; index++) {
+                var note = notes[index];
+                var distanceToTarget = Math.abs(note.time - closest.time);
+                if (note.side !== sides[sideIndex] || note.lane !== lane ||
+                    note.hit || note.resolved || distanceToTarget > SAME_KEY_NOTE_WINDOW ||
+                    Math.abs(note.time - now) > HIT_WINDOW) continue;
+                note.hit = true;
+                if (note.sustain > 0) note.holding = true;
+                else note.resolved = true;
+                var noteDistance = Math.abs(note.time - now);
+                score += noteDistance <= 45 ? 350 :
+                    (noteDistance <= 90 ? 200 : (noteDistance <= 140 ? 100 : 50));
+                combo++;
+                if (note.side === "opponent") {
+                    activateAnimation(characters.opponent, lane, now);
+                } else {
+                    activateAnimation(characters.player, lane, now);
+                }
+            }
+            var offset = now - closest.time;
+            var judgement = closestDistance <= 45 ? "SICK" :
+                (closestDistance <= 90 ? "GOOD" : (closestDistance <= 140 ? "BAD" : "SHIT"));
+            lastJudgement = judgement + " · " + (offset > 0 ? "+" : "") +
+                Math.round(offset) + " ms";
+            lastJudgementUntil = now + 650;
+            laneConfirmUntil[lane] = now + 120;
         }
     }
 }
@@ -887,6 +1126,8 @@ if (window.addEventListener) {
         var lane = PLAYER_KEYS.indexOf(key);
         if (lane >= 0) {
             if (event.preventDefault) event.preventDefault();
+            if (pressedLanes[lane]) return;
+            pressedLanes[lane] = true;
             pressLane(lane);
         } else if ((event.keyCode === 27 || event.key === "Escape") && (state === "playing" || state === "paused")) {
             if (event.preventDefault) event.preventDefault();
@@ -906,6 +1147,7 @@ if (window.addEventListener) {
         var key = event.key ? event.key.toLowerCase() : String.fromCharCode(event.keyCode).toLowerCase();
         var lane = PLAYER_KEYS.indexOf(key);
         if (lane < 0) return;
+        pressedLanes[lane] = false;
         var now = instrumental.currentTime * 1000;
         var index;
         for (index = 0; index < notes.length; index++) {
