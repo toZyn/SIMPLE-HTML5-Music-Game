@@ -734,7 +734,7 @@ function gameLoop() {
 function onLoaded() {
     prepareNotes();
     state = "loadingAudio";
-    message.innerHTML = "Cargando la música...";
+    message.innerHTML = "Preparando la música...";
     startButton.disabled = true;
     loadAudioTracks(function (error) {
         if (error) {
@@ -742,20 +742,52 @@ function onLoaded() {
             return;
         }
         state = "ready";
-        message.innerHTML = "Juega los turnos de ambos personajes con D, F, J y K. Pulsa cada tecla cuando la flecha texturizada llegue al receptor.";
+        message.innerHTML = "Pulsa Iniciar para cargar y empezar la música. Usa D, F, J y K cuando las flechas lleguen a los receptores.";
         startButton.disabled = false;
         startButton.textContent = "Iniciar";
         render(0);
     });
 }
 
+function audioSource(audio, path) {
+    var oggSupport = "";
+    var mp3Support = "";
+    if (audio.canPlayType) {
+        oggSupport = audio.canPlayType('audio/ogg; codecs="vorbis"');
+        mp3Support = audio.canPlayType("audio/mpeg");
+    }
+    if (oggSupport && oggSupport !== "no") return ASSET_ROOT + path + ".ogg";
+    if (!mp3Support || mp3Support !== "no") return ASSET_ROOT + path + ".mp3";
+    if (oggSupport !== "no") return ASSET_ROOT + path + ".ogg";
+    return ASSET_ROOT + path + ".mp3";
+}
+
+function loadCompatibleAudio(audio, path, onError) {
+    var source = audioSource(audio, path);
+    var fallbackSource = ASSET_ROOT + path + ".mp3";
+    var fallbackTried = source === fallbackSource;
+
+    audio.onerror = function () {
+        if (!fallbackTried) {
+            fallbackTried = true;
+            source = fallbackSource;
+            audio.src = source;
+            if (audio.load) audio.load();
+            return;
+        }
+        if (onError) onError();
+    };
+    audio.src = source;
+    if (audio.load) audio.load();
+}
+
 function loadAudioTracks(callback) {
     var tracks = [
-        { audio: instrumental, path: "songs/song342/Inst.ogg" },
-        { audio: vocals, path: "songs/song342/Voices.ogg" }
+        { audio: instrumental, path: "songs/song342/Inst" },
+        { audio: vocals, path: "songs/song342/Voices" }
     ];
-    var readyCount = 0;
-    var complete = false;
+    var initializationDone = false;
+    var initializationError = null;
     var index;
 
     if (!instrumental || !instrumental.play || !vocals || !vocals.play) {
@@ -763,43 +795,24 @@ function loadAudioTracks(callback) {
         return;
     }
 
-    function trackReady() {
-        if (complete) return;
-        readyCount++;
-        if (readyCount === tracks.length) {
-            complete = true;
-            callback(null);
-        }
-    }
-
-    function trackFailed(audio, unsupported) {
-        if (complete) return;
-        complete = true;
-        if (unsupported || (audio.error && audio.error.code === 4)) {
-            callback(new Error("el navegador no admite el audio Ogg/Vorbis del mod."));
-        } else {
-            callback(new Error("no se pudo cargar la música. Comprueba que los archivos Ogg estén disponibles."));
-        }
-    }
-
     for (index = 0; index < tracks.length; index++) {
         (function (track) {
-            var canPlayOgg;
-            if (track.audio.canPlayType) {
-                canPlayOgg = track.audio.canPlayType('audio/ogg; codecs="vorbis"');
-                if (!canPlayOgg || canPlayOgg === "no") {
-                    trackFailed(track.audio, true);
+            loadCompatibleAudio(track.audio, track.path, function () {
+                var error = new Error("no se pudo reproducir el archivo de música " +
+                    track.path.substring(track.path.lastIndexOf("/") + 1) +
+                    ". Comprueba que el navegador admita MP3.");
+                if (!initializationDone) {
+                    initializationError = error;
                     return;
                 }
-            }
-            track.audio.oncanplay = trackReady;
-            track.audio.onerror = function () { trackFailed(track.audio); };
-            track.audio.src = ASSET_ROOT + track.path;
-            if (track.audio.load) track.audio.load();
-            if (track.audio.readyState >= 3) trackReady();
+                if (state === "loadingAudio" || state === "ready" || state === "playing") {
+                    showError(error.message);
+                }
+            });
         }(tracks[index]));
-        if (complete) return;
     }
+    initializationDone = true;
+    callback(initializationError);
 }
 
 function loadStageImages(stageData, path, names, index, callback) {
@@ -944,7 +957,9 @@ function loadGame() {
                                                         return;
                                                     }
                                                     stage = stages.carlos;
-                                                    screamerAudio.src = ASSET_ROOT + "sounds/scrimer.ogg";
+                                                    loadCompatibleAudio(screamerAudio, "sounds/scrimer", function () {
+                                                        showError("no se pudo reproducir el efecto de sonido del mod.");
+                                                    });
                                                     onLoaded();
                                                 });
                                             });
