@@ -1,0 +1,7 @@
+Boyfriend and Girlfriend sprite atlases (BOYFRIEND.* and GF_assets.*)
+Source: ShadowMario/FNF-PsychEngine, assets/shared/images/characters/
+Revision: 5c67ced49e5a98535298a6daa3f8f4ec79ac8399
+License: Apache-2.0; see LICENSE in this directory.
+
+Psych Engine credits Friday Night Funkin' by ninjamuffin99. The original
+mod archive did not include the base-game Boyfriend or Girlfriend atlases.
