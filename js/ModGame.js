@@ -15,12 +15,9 @@ var requestFrame = window.requestAnimationFrame ||
 
 var ASSET_ROOT = "assets/sonimodbuild36/";
 var SCALE = canvas.width / 1280;
-var STRUM_Y = 372;
+var STRUM_Y = 486;
 var SCROLL_SPEED = 0.38;
-var LANE_CENTERS = {
-    opponent: [144, 192, 240, 288],
-    player: [672, 720, 768, 816]
-};
+var LANE_CENTERS = [384, 448, 512, 576];
 var DIRECTIONS = ["left", "down", "up", "right"];
 var ARROW_COLORS = ["#c83dff", "#20d86a", "#ed334e", "#27d9ed"];
 var PLAYER_KEYS = ["d", "f", "j", "k"];
@@ -56,6 +53,7 @@ var gfDanceSide = false;
 var beatMessageShown = false;
 var beatMessageUntil = 0;
 var beatMessageText = "Message: cojo";
+var playbackRequest = 0;
 
 function setOverlayVisible(visible) {
     overlay.style.display = visible ? "block" : "none";
@@ -344,21 +342,17 @@ function drawArrow(direction, x, y, size, color, alpha) {
 }
 
 function drawNotes(now) {
-    var sides = ["opponent", "player"];
-    var sideIndex;
     var lane;
     var noteIndex;
-    for (sideIndex = 0; sideIndex < sides.length; sideIndex++) {
-        for (lane = 0; lane < 4; lane++) {
-            drawArrow(lane, LANE_CENTERS[sides[sideIndex]][lane], STRUM_Y, 17, ARROW_COLORS[lane], 0.7);
-        }
+    for (lane = 0; lane < 4; lane++) {
+        drawArrow(lane, LANE_CENTERS[lane], STRUM_Y, 17, ARROW_COLORS[lane], 0.7);
     }
     for (noteIndex = 0; noteIndex < notes.length; noteIndex++) {
         var note = notes[noteIndex];
         if (note.resolved) continue;
         var y = STRUM_Y - (note.time - now) * SCROLL_SPEED;
         if (y < -100 || y > canvas.height + 100) continue;
-        var x = LANE_CENTERS[note.side][note.lane];
+        var x = LANE_CENTERS[note.lane];
         if (note.sustain > 0) {
             var endY = STRUM_Y - (note.time + note.sustain - now) * SCROLL_SPEED;
             ctx.save();
@@ -379,8 +373,8 @@ function drawHud() {
     ctx.textAlign = "left";
     ctx.fillText("Puntos " + score + "   Combo " + combo + "   Fallos " + misses, 18, 30);
     ctx.font = "14px Arial";
-    ctx.fillText("RIVAL · D F J K", 145, 347);
-    ctx.fillText("JUGADOR · D F J K", 669, 347);
+    ctx.textAlign = "center";
+    ctx.fillText("D   F   J   K · Turnos de ambos personajes", canvas.width / 2, STRUM_Y - 42);
     if (state === "paused") {
         ctx.fillStyle = "rgba(0,0,0,0.65)";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -754,8 +748,7 @@ function loadGame() {
 
 function startGame() {
     if (state !== "ready" && state !== "finished") return;
-    instrumental.pause();
-    vocals.pause();
+    pauseTracks();
     instrumental.currentTime = 0;
     vocals.currentTime = 0;
     var index;
@@ -810,13 +803,14 @@ function startGame() {
 }
 
 function playTracks() {
+    var request = ++playbackRequest;
     var remaining = 2;
     var settled = false;
     function started(error) {
+        if (request !== playbackRequest || state !== "playing") return;
         if (error && !settled) {
             settled = true;
-            instrumental.pause();
-            vocals.pause();
+            pauseTracks();
             showError("el navegador bloqueó el audio (" + error.message + ")");
             return;
         }
@@ -841,6 +835,12 @@ function playTracks() {
     }
     play(instrumental);
     play(vocals);
+}
+
+function pauseTracks() {
+    playbackRequest++;
+    instrumental.pause();
+    vocals.pause();
 }
 
 function pressLane(lane) {
@@ -891,8 +891,7 @@ if (window.addEventListener) {
         } else if ((event.keyCode === 27 || event.key === "Escape") && (state === "playing" || state === "paused")) {
             if (event.preventDefault) event.preventDefault();
             if (state === "playing") {
-                instrumental.pause();
-                vocals.pause();
+                pauseTracks();
                 state = "paused";
                 render(instrumental.currentTime * 1000);
             } else {
