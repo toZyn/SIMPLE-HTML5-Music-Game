@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Sonic vs Javier - MUG</title>
+    <style>
+        * { box-sizing: border-box; }
+        html, body { width: 100%; height: 100%; margin: 0; }
+        body {
+            overflow: hidden;
+            color: #fff;
+            background: transparent;
+            font: 16px Arial, sans-serif;
+        }
+        #game {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            width: 100vw;
+            height: 56.25vw;
+            max-width: 177.7778vh;
+            max-height: 100vh;
+            overflow: hidden;
+            -ms-transform: translate(-50%, -50%);
+            -webkit-transform: translate(-50%, -50%);
+            transform: translate(-50%, -50%);
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+        }
+        #overlay {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 100%;
+            height: auto;
+            padding: 24px;
+            text-align: center;
+            background: rgba(0, 0, 0, 0.62);
+            -ms-transform: translate(-50%, -50%);
+            -webkit-transform: translate(-50%, -50%);
+            transform: translate(-50%, -50%);
+        }
+        #overlay h1 { margin: 0; font-size: 44px; }
+        #message { max-width: 560px; margin: 12px auto; line-height: 1.5; }
+        #startButton {
+            display: block;
+            margin: 16px auto;
+            padding: 12px 28px;
+            border: 2px solid #fff;
+            border-radius: 6px;
+            color: #fff;
+            background: #16366c;
+            font: inherit;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        #startButton:disabled { cursor: wait; opacity: .65; }
+        #backLink { color: #fff; }
+    </style>
+</head>
+<body>
+<main id="game">
+    <canvas id="gameCanvas" width="960" height="540" aria-label="Juego de ritmo Sonic contra Javier"></canvas>
+    <section id="overlay" aria-live="polite">
+        <h1>Sonic vs Javier</h1>
+        <div id="message">Cargando el escenario y el chart...</div>
+        <button id="startButton" type="button" disabled>Iniciar</button>
+        <a id="backLink" href="index.html">Volver al menú</a>
+    </section>
+</main>
+<audio id="instrumental" preload="auto"></audio>
+<audio id="vocals" preload="auto"></audio>
+<audio id="screamerAudio" preload="auto"></audio>
+<script src="js/ModGame.js"></script>
+</body>
+</html>
